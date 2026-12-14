@@ -188,3 +188,26 @@ Use `agentic-balanced` for the mixed Daytona preset or `agentic-rolling` for rol
 admission without per-update quotas. Both require the `DAYTONA_RL_API_KEY` job secret.
 Before interpreting rewards, check that tool observations are masked and the learner
 reports actions from later turns. Keep the single-turn baseline separate.
+
+## Verify a fresh driver can resume training
+
+Use the [restart probe](restart.py) on one rack with a fresh version. It uses two
+single-turn updates with rolling admission, verified weight sync and a checkpoint
+at every step. Qualification runs skip checkpointing.
+
+```bash
+mochi_job plan 1 launch --mode restart
+# After checking the plan
+mochi_job run 1 launch --mode restart
+```
+
+Wait for the first attempt to exit with `RestartInjected` after it logs step 1.
+Check the checkpoint root in `resolved-launch.yaml` for `restart-1.json` and
+`latest_ckpt_global_step.txt` at 1. Investigate any other failure before proceeding.
+
+Repeat `mochi_job run 1 launch --mode restart` once with the same source, runtime,
+prefix and version. The new driver checks the saved learner digest, prompt order,
+retries and ready groups before republishing step 1. In-flight prompts may regenerate.
+Require a successful second attempt, the marker at 2 and `restart-2.json` with
+`restored_attempt` and `restored_state_sha256` matching the first receipt's
+`attempt_id` and `state_sha256`. Preserve both receipts before temporary storage expires.

@@ -32,11 +32,12 @@ from experiments.post_training.task_sets import task_set_ref
 
 class Mode(StrEnum):
     SMOKE = "smoke"
+    RESTART = "restart"
     TRAIN = "train"
 
     @property
     def updates(self) -> int:
-        return {Mode.SMOKE: 2, Mode.TRAIN: 25}[self]
+        return {Mode.SMOKE: 2, Mode.RESTART: 2, Mode.TRAIN: 25}[self]
 
 
 class Workload(StrEnum):
@@ -58,6 +59,8 @@ def experiment_name(mode: Mode, top_k: int, workload: Workload) -> str:
 
 def experiment_spec(version: str, mode: Mode, *, top_k: int, workload: Workload) -> SkyRLSpec:
     """Train with 48 learner and 16 serving GPUs on one rack."""
+    if mode is Mode.RESTART and (workload is not Workload.SINGLE_TURN or top_k):
+        raise click.UsageError("The restart probe requires --workload single-turn and --top-k 0")
     balanced = workload in (Workload.AGENTIC_BALANCED, Workload.LOCAL_TOOLS)
     plan = replace(
         _ONE_RACK_PLAN,
@@ -100,6 +103,18 @@ def experiment_spec(version: str, mode: Mode, *, top_k: int, workload: Workload)
             ),
         )
     )
+    if mode is Mode.RESTART:
+        config = config.merge(
+            RecipePatch(
+                trainer=sections.Trainer(
+                    run_name="mochi-levanter-restart-probe",
+                    ckpt_interval=1,
+                    restore_dataloader_state=True,
+                    reset_global_step_on_resume=False,
+                    training_metrics=True,
+                )
+            )
+        )
     if workload is Workload.LOCAL_TOOLS:
         selection = local_turns_step(version)
         mix = MOCHI.by_name["train-long-agentic-3rack"].batch_mix
@@ -148,7 +163,7 @@ def experiment_spec(version: str, mode: Mode, *, top_k: int, workload: Workload)
 
 def execution(mode: Mode, workload: Workload) -> IrisSkyRLExecution:
     agentic = workload is not Workload.SINGLE_TURN
-    hours = 2 if mode is Mode.SMOKE and not agentic else 6
+    hours = 2 if mode in (Mode.SMOKE, Mode.RESTART) and not agentic else 6
     return IrisSkyRLExecution(
         cluster=ONE_RACK.cluster,
         cluster_config=cluster_config_path(ONE_RACK.cluster),
