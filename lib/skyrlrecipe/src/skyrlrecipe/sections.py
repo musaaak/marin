@@ -556,7 +556,7 @@ class Trainer(Section):
     callbacks: tuple[Callback, ...] | None = field(None)
     ckpt_interval: int = field(5)
     verify_levanter_continuation: bool = field(False)
-    """Replay the next Levanter update from each intermediate checkpoint for qualification."""
+    "Replay the next Levanter update after each intermediate checkpoint for qualification."
     hf_save_interval: int = field(-1)
     """A positive interval also exports intermediate checkpoints, and pruning keeps each one until its export
     completes. -1 exports only the terminal checkpoint."""
