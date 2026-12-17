@@ -336,7 +336,8 @@ class GrugModelConfig:
     max_seq_len: int = 8192
     sliding_window: int = 2048
     global_every: int = 4
-    capacity_factor: float = 1.0
+    capacity_factor: float | None = 1.0
+    """For ragged all-to-all, None pools all local experts with dropless capacity from the mesh."""
     layer_norm_eps: float = 1e-5
     initializer_std: float = 0.02
     qk_mult: float = 1.3
@@ -421,7 +422,7 @@ class GrugModelConfig:
             )
         if self.shared_expert_intermediate_dim < 0:
             raise ValueError("shared_expert_intermediate_dim must be non-negative")
-        if self.capacity_factor <= 0:
+        if self.capacity_factor is not None and self.capacity_factor <= 0:
             raise ValueError("capacity_factor must be positive")
         if self.expert_chunks <= 0:
             raise ValueError("expert_chunks must be positive")
@@ -1563,6 +1564,8 @@ class Transformer(eqx.Module):
             "margin_min_per_layer": stacked_router_stats["margin_min"],
             "margin_max_per_layer": stacked_router_stats["margin_max"],
         }
+        if captured is not None:
+            router_metrics["replayed_tokens"] = jnp.sum(captured & _flatten_tokens(valid)[:, None], dtype=jnp.int32)
         hidden = self.final_gated_norm(self.final_norm(hidden))
         return hidden, router_metrics
 
