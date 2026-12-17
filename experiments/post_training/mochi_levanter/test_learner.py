@@ -21,11 +21,22 @@ from experiments.post_training.mochi_levanter.learner import (
     _compute_model,
     batch_gradients,
     initialize_learner,
+    loss_totals,
     make_update,
     put_batch,
 )
 from experiments.post_training.mochi_levanter.objective import PolicyConfig
 from experiments.post_training.mochi_levanter.replay import ReplayRow, pack_replay
+
+
+def test_loss_totals_keep_exact_action_count_and_fractional_weights():
+    totals = jax.jit(loss_totals)
+    count = 2**24 + 1
+    _, actions = totals(jnp.ones(count, dtype=jnp.float32))
+    assert int(actions) == count
+    weight, actions = totals(jnp.array([0.5, 0.0, 0.25]))
+    assert float(weight) == 0.75
+    assert int(actions) == 2
 
 
 def test_offline_ppo_requires_every_layer_only_for_scored_actions():
@@ -135,6 +146,7 @@ def test_one_update_across_context_shards_and_uneven_microbatches(objective, con
         tokens = rng.integers(0, config.vocab_size, size=8)
         mask = np.ones(length)
         if objective is Objective.PPO:
+            mask[0] = 0.5
             rows.append(
                 ReplayRow(
                     tokens,
