@@ -3127,7 +3127,7 @@ class RayPPOTrainer:
             global_step = 0
         return global_step, str(checkpoint_path)
 
-    def _restore_policy_checkpoint(self, policy_ckpt_dir: str, global_step: int) -> None:
+    def _restore_policy_checkpoint(self, policy_ckpt_dir: str, _global_step: int) -> None:
         ray.get(
             self.policy_model.async_run_ray_method(
                 "pass_through", "load_checkpoint", ckpt_dir=policy_ckpt_dir, load_training_state=True

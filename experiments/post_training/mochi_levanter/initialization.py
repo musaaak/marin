@@ -29,6 +29,7 @@ from experiments.grug.moe_hero_ep.ops.vibe_check.completions import digest
 from experiments.grug.moe_hero_ep.train import _apply_hero_ep_runtime_defaults, verify_ragged_pjrt
 from experiments.grug.moe_hero_ep.weights import restore_weights
 from experiments.post_training.mochi_assets import MOCHI_EXPORT_ID, MOCHI_STEP_400407_EXPORT
+from experiments.post_training.mochi_levanter.learner_process import TRAINING_GPUS
 from experiments.post_training.mochi_levanter.replay_online import TRAINING_CONTEXT_SIZE
 from experiments.post_training.mochi_sft import V2_CAPACITY_FACTOR
 
@@ -44,7 +45,6 @@ MOCHI_MODEL = replace(
     capacity_factor=None,
     pooled_transport_capacity_factor=None,
 )
-TRAINING_GPUS = (48, 64)
 
 
 def configure_hero_runtime() -> None:

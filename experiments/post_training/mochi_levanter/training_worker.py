@@ -25,7 +25,6 @@ from experiments.post_training.mochi_assets import MOCHI_EXPORT_ID
 from experiments.post_training.mochi_levanter.hero_optimizer import hero_optimizer
 from experiments.post_training.mochi_levanter.initialization import (
     MOCHI_MODEL,
-    TRAINING_GPUS,
     configure_hero_runtime,
     initialize_mesh,
     load_mochi,
@@ -38,9 +37,8 @@ from experiments.post_training.mochi_levanter.learner import (
     initialize_learner,
     make_update,
 )
-from experiments.post_training.mochi_levanter.learner_process import serve
+from experiments.post_training.mochi_levanter.learner_process import TRAINING_GPUS, LearnerOptions, UpdateReport, serve
 from experiments.post_training.mochi_levanter.objective import PolicyConfig
-from experiments.post_training.mochi_levanter.optimizer import MuonHSettings
 from experiments.post_training.mochi_levanter.recovery import ContinuationCheck, restore_learner, save_learner
 from experiments.post_training.mochi_levanter.replay import PackedBatch, pack_rank
 from experiments.post_training.mochi_levanter.training_observability import ppo_timing, record_ppo_memory
@@ -176,7 +174,7 @@ def _train_step(
     timeout: int,
     continuation: ContinuationCheck | None,
     timing: PhaseBreakdown,
-):
+) -> tuple[GrugTrainState, UpdateReport]:
     with timing.span("levanter_stage"):
         staged = jax.block_until_ready(_put_rank(batch, mesh))
     counts = _global_token_counts(batch)
@@ -218,7 +216,7 @@ def _train_step(
     actions = tuple(row[mask > 0] for row, mask in zip(scores, batch.loss_mask, strict=True))
     if timing.enabled:
         _record_device_memory(report["step"], memory)
-    return state, report, actions
+    return state, UpdateReport(rank=jax.process_index(), step=int(state.step), metrics=report, action_log_probs=actions)
 
 
 class TrainingWorker:
@@ -236,26 +234,26 @@ class TrainingWorker:
         rank: int,
         world_size: int,
         timeout_seconds: int,
-        temperature: float,
-        optimizer: MuonHSettings,
-        total_steps: int,
-        provenance: dict[str, str],
-        policy_train_spans: bool,
+        options: LearnerOptions,
         restore_path: str | None = None,
     ) -> dict:
         if self.state is not None or world_size not in TRAINING_GPUS:
             raise ValueError(f"Expected a fresh Mochi learner on one of {TRAINING_GPUS} GPUs")
         self.timeout = timeout_seconds
-        self.policy_train_spans = policy_train_spans
+        self.policy_train_spans = options.policy_train_spans
         self.config = LearnerConfig(
             objective=Objective.PPO,
-            policy=PolicyConfig(temperature=temperature),
-            optimizer=hero_optimizer(optimizer),
-            total_steps=total_steps,
+            policy=PolicyConfig(temperature=options.temperature),
+            optimizer=hero_optimizer(options.optimizer),
+            total_steps=options.total_steps,
             # Hero stages the entire optimizer state, including Muon momentum.
-            offload_optimizer=optimizer.offload_momentum,
+            offload_optimizer=options.optimizer.offload_momentum,
         )
-        self.provenance = {**provenance, "export": MOCHI_EXPORT_ID, "learner": digest(draccus.encode(self.config))}
+        self.provenance = {
+            **options.provenance,
+            "export": MOCHI_EXPORT_ID,
+            "learner": digest(draccus.encode(self.config)),
+        }
         configure_hero_runtime()
         jax.distributed.initialize(
             coordinator_address=coordinator_address,
@@ -316,7 +314,7 @@ class TrainingWorker:
         )
         return {"rank": self.sender.rank, "step": int(self.state.step)}
 
-    def _train_batch(self, payload: dict) -> dict:
+    def _train_batch(self, payload: dict) -> UpdateReport:
         assert self.sender is not None and self.state is not None
         mesh = self.sender.mesh
         rank = self.sender.rank
@@ -327,7 +325,7 @@ class TrainingWorker:
             context = mesh.shape["context"]
             with timing.span("levanter_pack"):
                 batch = pack_rank(payload["batch"], model=MOCHI_MODEL, context_rank=rank % context, context_size=context)
-            self.state, metrics, actions = _train_step(
+            self.state, report = _train_step(
                 self.state,
                 batch,
                 update=self.update,
@@ -337,7 +335,7 @@ class TrainingWorker:
                 timing=timing,
             )
             self.continuation = None
-            return {"rank": rank, "step": int(self.state.step), "metrics": metrics, "action_log_probs": actions}
+            return report
 
     def __call__(self, method: str, payload: dict):
         if method == "initialize":

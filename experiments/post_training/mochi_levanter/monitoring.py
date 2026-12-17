@@ -34,9 +34,8 @@ def policy_metrics(
     scores = torch.from_numpy(actions)
     current = torch.zeros_like(mask, dtype=torch.float32).masked_scatter_(valid, scores)
     old = data.get("action_log_probs")
-    # Single-update PPO detaches the current scores as its old policy. Its
-    # current-minus-old ratio is exactly one. Mismatch always compares against
-    # the independent rollout engine and uses each token's actual policy age.
+    # Without separate old scores, single-update PPO uses the detached current
+    # scores. Rollout mismatch always uses the independent sampling policy.
     observed["action_log_probs"] = current if old is None else old
     metrics = forward_metrics(
         observed,

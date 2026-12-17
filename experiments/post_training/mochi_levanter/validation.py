@@ -8,6 +8,7 @@ from skyrl_train.config.driver_validation import moe_router_replay_requested
 from skyrl_train.config.objective_spec import CorrectionAction, TokenRule, off_policy_correction
 
 from experiments.post_training.mochi_assets import MOCHI_ENGINES_PER_RACK, MOCHI_STEP_400407_EXPORT
+from experiments.post_training.mochi_levanter.learner_process import GPUS_PER_HOST, TRAINING_HOSTS
 from experiments.post_training.mochi_levanter.optimizer import learner_optimizer
 from experiments.post_training.mochi_levanter.replay_online import CONTEXT_LENGTH
 
@@ -19,9 +20,9 @@ def _validate_layout(cfg: DictConfig, *, policy_hosts: int, engines: int) -> Non
     placement = trainer.placement
     if (
         trainer.strategy != "levanter"
-        or trainer.policy.model.source_uri.rstrip("/") != MOCHI_STEP_400407_EXPORT
+        or trainer.policy.model.source_uri != MOCHI_STEP_400407_EXPORT
         or placement.policy_num_nodes != policy_hosts
-        or placement.policy_num_gpus_per_node != 4
+        or placement.policy_num_gpus_per_node != GPUS_PER_HOST
     ):
         raise ValueError(f"Expected Mochi step 400407 on {policy_hosts} four-GPU policy hosts")
     generator = cfg.generator
@@ -51,13 +52,14 @@ def validate_learner(cfg: DictConfig) -> None:
         raise ValueError(
             "Mochi requires trainer.policy.megatron_config.moe_router_replay=true to retain captured routes"
         )
-    if trainer.placement.policy_num_nodes == 16:
+    small_hosts, large_hosts = TRAINING_HOSTS
+    if trainer.placement.policy_num_nodes == large_hosts:
         engines = cfg.generator.num_inference_engines
         if engines < 2 * MOCHI_ENGINES_PER_RACK or engines % MOCHI_ENGINES_PER_RACK:
             raise ValueError("Expected at least two complete inference racks with 16 learner hosts")
-        _validate_layout(cfg, policy_hosts=16, engines=engines)
+        _validate_layout(cfg, policy_hosts=large_hosts, engines=engines)
     else:
-        _validate_layout(cfg, policy_hosts=12, engines=1)
+        _validate_layout(cfg, policy_hosts=small_hosts, engines=1)
     algorithm = trainer.algorithm
     policy = trainer.policy
     generation = cfg.generator
@@ -78,8 +80,6 @@ def validate_learner(cfg: DictConfig) -> None:
         or algorithm.use_kl_in_reward
         or (algorithm.eps_clip_low, algorithm.eps_clip_high) != (0.2, 0.2)
         or off_policy_correction(algorithm).rules != (TokenRule(CorrectionAction.TRUNCATE, high=2.0),)
-        or trainer.train_batch_size != trainer.policy_mini_batch_size
-        or trainer.update_epochs_per_batch != 1
     ):
         raise ValueError("Expected one RLOO-N PPO update with token TIS capped at two")
     learner_optimizer(policy.optimizer_config)

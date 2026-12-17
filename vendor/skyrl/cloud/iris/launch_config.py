@@ -361,7 +361,7 @@ def validate_launch_driver_config(config: DictConfig) -> None:
         validate_generation_driver_config(config.skyrl, check_runtime_resources=False)
     else:
         validate_driver_config(config.skyrl, EntrypointOperation.TRAIN, check_runtime_resources=False)
-    if config.skyrl.trainer.strategy == "levanter":
+    if entrypoint == RL_ENTRYPOINTS[RLEntrypoint.LEVANTER_TRAIN]:
         # Only the Marin workspace supplies these experiment-specific drivers.
         from experiments.post_training.mochi_levanter import validation  # noqa: PLC0415
 

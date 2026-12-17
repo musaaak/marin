@@ -271,6 +271,7 @@ class MochiExperiment(BasePPOExp):
         return MochiTrainer
 
     def start_policy(self, trainer) -> int:
+        """Start native learners and return the number of policy GPU ranks."""
         cfg = self.cfg
         placement = cfg.trainer.placement
         learner = Path(__file__).resolve().parents[3] / ".levanter/bin/python"

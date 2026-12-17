@@ -13,7 +13,7 @@ from omegaconf import DictConfig
 from ray.util.placement_group import PlacementGroup
 from ray.util.scheduling_strategies import PlacementGroupSchedulingStrategy
 
-from experiments.post_training.mochi_levanter.learner_process import GPUS_PER_HOST, LearnerHost
+from experiments.post_training.mochi_levanter.learner_process import GPUS_PER_HOST, LearnerHost, LearnerOptions
 from experiments.post_training.mochi_levanter.optimizer import learner_optimizer
 from experiments.post_training.mochi_levanter.replay_online import TRAINING_CONTEXT_SIZE, OnlineBatch, split_online
 
@@ -58,20 +58,19 @@ class LevanterPolicyGroup:
         self.startup_timeout = int(cfg.trainer.distributed.placement_group_timeout_seconds)
         self.sequence_length = int(cfg.generator.engine_init_kwargs.max_model_len)
         self.verify_continuation = cfg.trainer.verify_levanter_continuation
-        self.optimizer = learner_optimizer(cfg.trainer.policy.optimizer_config)
-        self.options = {
-            "temperature": float(cfg.generator.sampling_params.temperature),
-            "total_steps": total_steps,
-            "optimizer": self.optimizer,
-            "provenance": provenance,
-            "policy_train_spans": bool(cfg.trainer.policy_train_spans),
-        }
+        self.options = LearnerOptions(
+            temperature=float(cfg.generator.sampling_params.temperature),
+            total_steps=total_steps,
+            optimizer=learner_optimizer(cfg.trainer.policy.optimizer_config),
+            provenance=provenance,
+            policy_train_spans=bool(cfg.trainer.policy_train_spans),
+        )
         self.step: int | None = None
         self._cleanup = ExitStack()
 
-    def initialize_requests(self, *, startup: int, timeout: int, **options) -> list:
-        """Reserve every full host before placing individual vLLM ranks."""
-        addresses = ray.get([host.coordinator_address.remote() for host in self.hosts], timeout=startup)
+    def initialize_requests(self, restore_path: str | None) -> list:
+        """Verify host placement and start all ranks with the same coordinator."""
+        addresses = ray.get([host.coordinator_address.remote() for host in self.hosts], timeout=self.startup_timeout)
         if len({address.split(":")[0] for address in addresses}) != len(self.hosts):
             raise RuntimeError(f"Expected distinct learner hosts, got {addresses}")
         return self.request(
@@ -79,8 +78,9 @@ class LevanterPolicyGroup:
             {
                 "coordinator_address": addresses[0],
                 "world_size": len(self.hosts) * GPUS_PER_HOST,
-                "timeout_seconds": timeout,
-                **options,
+                "timeout_seconds": self.timeout,
+                "restore_path": restore_path,
+                "options": self.options,
             },
         )
 
@@ -127,9 +127,7 @@ class LevanterPolicyGroup:
                 )
                 self._cleanup.callback(ray.kill, host, no_restart=True)
                 self.hosts.append(host)
-            refs = self.initialize_requests(
-                startup=self.startup_timeout, timeout=self.timeout, restore_path=restore_path, **self.options
-            )
+            refs = self.initialize_requests(restore_path)
             reports = self._reports(refs, expected_step=0 if restore_path is None else None)
             if [row["participant"] for row in reports] != list(range(self.world_size)):
                 raise RuntimeError("Native rank order does not match the expert/context mesh")
@@ -173,8 +171,8 @@ class LevanterPolicyGroup:
             metrics = rows[0]["metrics"]
             return {
                 **metrics,
-                "policy_lr": self.optimizer.learning_rate,
-                "adam_lr": self.optimizer.adam_lr,
+                "policy_lr": self.options.optimizer.learning_rate,
+                "adam_lr": self.options.optimizer.adam_lr,
                 "partition_seconds": partition_seconds,
                 "learner_wall_seconds": elapsed,
                 "wall_tokens_per_second": metrics["nonpadding"] / elapsed,

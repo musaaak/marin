@@ -71,6 +71,8 @@ def validate_batch_sizes(cfg: DictConfig):
     assert cfg.trainer.micro_train_batch_size_per_gpu > 0, "micro_train_batch_size_per_gpu must be greater than 0"
     assert cfg.trainer.micro_forward_batch_size_per_gpu > 0, "micro_forward_batch_size_per_gpu must be greater than 0"
     if cfg.trainer.strategy == "levanter":
+        if cfg.trainer.micro_train_batch_size_per_gpu != 1:
+            raise ValueError("Levanter packs one row per GPU microbatch")
         # Levanter packs complete trajectories onto expert shards after computing credit.
         # It accumulates their global token-normalized gradient in one optimizer update.
         if (

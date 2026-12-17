@@ -3,9 +3,8 @@
 
 """Local process transport between the SkyRL host worker and its JAX learner.
 
-Only trusted processes in the same worker exchange these frames. Keeping the wire
-payload to Python containers and NumPy arrays lets the two processes use separate
-Torch and JAX environments without importing each other's framework.
+Only trusted processes in the same worker exchange these frames.
+The learner runs in its own Python environment and exchanges host arrays with SkyRL.
 """
 
 import argparse
@@ -19,11 +18,35 @@ import sys
 import traceback
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
+from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, TypedDict
+
+import numpy as np
+
+from experiments.post_training.mochi_levanter.optimizer import MuonHSettings
 
 _HEADER = struct.Struct("!Q")
+_PICKLE_PROTOCOL = pickle.HIGHEST_PROTOCOL
 GPUS_PER_HOST = 4
+TRAINING_HOSTS = (12, 16)
+TRAINING_GPUS = tuple(hosts * GPUS_PER_HOST for hosts in TRAINING_HOSTS)
+
+
+@dataclass(frozen=True)
+class LearnerOptions:
+    temperature: float
+    total_steps: int
+    optimizer: MuonHSettings
+    provenance: dict[str, str]
+    policy_train_spans: bool
+
+
+class UpdateReport(TypedDict):
+    rank: int
+    step: int
+    metrics: dict[str, float]
+    action_log_probs: tuple[np.ndarray, ...]
 
 
 def native_environment(python_executable: str, device: str) -> dict[str, str]:
@@ -95,9 +118,9 @@ def serve(handler: Callable[[str, dict], object]) -> None:
             try:
                 result = handler(request["method"], request["payload"])
             except BaseException:
-                _write_frame(responses, pickle.dumps({"error": traceback.format_exc()}, protocol=5))
+                _write_frame(responses, pickle.dumps({"error": traceback.format_exc()}, protocol=_PICKLE_PROTOCOL))
                 raise
-            _write_frame(responses, pickle.dumps({"result": result, "error": None}, protocol=5))
+            _write_frame(responses, pickle.dumps({"result": result, "error": None}, protocol=_PICKLE_PROTOCOL))
             if request["method"] == "shutdown":
                 return
 
@@ -146,7 +169,7 @@ class LearnerProcess:
 
     def request(self, method: str, payload: dict, *, timeout_seconds: float | None = None):
         timeout = self.timeout_seconds if timeout_seconds is None else timeout_seconds
-        future = self.submit(method, pickle.dumps({"method": method, "payload": payload}, protocol=5))
+        future = self.submit(method, pickle.dumps({"method": method, "payload": payload}, protocol=_PICKLE_PROTOCOL))
         try:
             return future.result(timeout=timeout)
         except concurrent.futures.TimeoutError as error:
@@ -220,7 +243,7 @@ class LearnerHost:
         """Dispatch concurrently so local ranks can rendezvous in collective operations."""
 
         def encode(options):
-            return pickle.dumps({"method": method, "payload": options}, protocol=5)
+            return pickle.dumps({"method": method, "payload": options}, protocol=_PICKLE_PROTOCOL)
 
         if method == "initialize":
             options = payload.copy()

@@ -237,7 +237,7 @@ def test_native_policy_uses_resolved_training_schedule(driver, optimizer_config,
     experiment = SimpleNamespace(cfg=cfg, policy_pg=SimpleNamespace(bundle_specs=[{"GPU": 4, "CPU": 4}]))
     monkeypatch.setattr(LevanterPolicyGroup, "initialize", lambda self: 0)
     MochiExperiment.start_policy(experiment, driver)
-    assert driver.policy_model.options["total_steps"] == expected
+    assert driver.policy_model.options.total_steps == expected
 
 
 @pytest.mark.parametrize("training_metrics", [False, True])

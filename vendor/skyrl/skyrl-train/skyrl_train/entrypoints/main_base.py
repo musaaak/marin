@@ -546,6 +546,7 @@ class BasePPOExp:
         return RayPPOTrainer
 
     def start_policy(self, trainer) -> int:
+        """Start the policy and return the number of policy actors for logging."""
         policy, reference = self.get_worker_classes()
         trainer.build_models(policy, reference, policy_pg=self.policy_pg)
         return len(trainer.policy_model.actor_infos)
